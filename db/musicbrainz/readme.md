@@ -1,0 +1,1 @@
+This database contains sample metadata in the musicbrainz json format. These files can be downloaded from [https://musicbrainz.org] (eg [https://musicbrainz.org/ws/2/release/30863582-a315-4b0e-acea-bd95f451276d?inc=aliases%2Bartist-credits%2Blabels%2Bdiscids%2Brecordings&fmt=json])

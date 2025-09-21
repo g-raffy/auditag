@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+from typing import List
+from pathlib import Path
+import argparse
+import json
+import logging
+import subprocess
+import abc
+
+
+class TimeRange:
+    def __init__(self, start: float, end: float):
+        assert start <= end
+        self.start = start
+        self.end = end
+
+    def duration(self):
+        return self.end - self.start
+
+    def __repr__(self):
+        return f'TimeRange({self.start}, {self.end})'
+
+
+def find_silence_segments(audio_file_path: Path):
+    silences = []
+    # find the silence positions in the input mp3 file
+    result = subprocess.run(['ffmpeg', '-i', str(audio_file_path), '-af', 'silencedetect=n=-50dB:d=0.5', '-f', 'null', '-'], capture_output=True, text=True, check=True)
+    silence_starts = []
+    silence_ends = []
+    for line in result.stderr.splitlines():
+        if 'silence_start' in line:
+            silence_starts.append(float(line.split('silence_start: ')[1]))
+        elif 'silence_end' in line:
+            silence_ends.append(float(line.split('silence_end: ')[1].split(' | ')[0]))
+    assert len(silence_starts) == len(silence_ends)
+
+    silences = [TimeRange(start, end) for start, end in zip(silence_starts, silence_ends)]
+    return silences
+
+
+def get_real_silence_ranges(real_track_ranges: List[TimeRange], sample_total_duration: float) -> List[TimeRange]:
+    num_tracks = len(real_track_ranges)
+    real_silence_ranges = []
+    real_silence_ranges.append(TimeRange(0.0, real_track_ranges[0].start))
+    for i in range(num_tracks - 1):
+        silence_start = real_track_ranges[i].end
+        silence_end = real_track_ranges[i + 1].start
+        real_silence_ranges.append(TimeRange(silence_start, silence_end))
+    real_silence_ranges.append(TimeRange(real_track_ranges[-1].end, sample_total_duration))
+    return real_silence_ranges
+
+
+def is_in_real_silence(time: float, real_silence_ranges: List[TimeRange]) -> bool:
+    for silence_range in real_silence_ranges:
+        if time >= silence_range.start and time <= silence_range.end:
+            return True
+    return False
+
+
+def check_track_ranges_validity(track_ranges: List[TimeRange], silences: List[TimeRange], sample_total_duration: float) -> bool:
+    # check that both start and end of adjusted ranges fall in silence segments
+    for track_index, adjusted_track_range in enumerate(track_ranges):
+        assert is_in_real_silence(adjusted_track_range.start, silences), f'track {track_index + 1} start time ({adjusted_track_range.start}) does not fall in a silence segment: {silences}'
+        assert is_in_real_silence(adjusted_track_range.end, silences), f'track {track_index + 1} end time ({adjusted_track_range.start}) does not fall in a silence segment: {silences}'
+        assert adjusted_track_range.end <= sample_total_duration, f'track {track_index + 1} end time ({adjusted_track_range.end}) exceeds the total sample duration ({sample_total_duration})'
+
+
+class ITrackRangeAdjuster(abc.ABC):
+    @abc.abstractmethod
+    def adjust_track_ranges(self, real_track_ranges: List[TimeRange], tracks_expected_durations: List[float], sample_total_duration: float) -> List[TimeRange]:
+        pass
+
+
+class UnexplainedSilenceSpreader(ITrackRangeAdjuster):
+    ''' An adjuster that equally spreads the unexplained silence time between tracks '''
+    snap_to_seconds: bool
+
+    def __init__(self, snap_to_seconds: bool = False):
+        super().__init__()
+        self.snap_to_seconds = snap_to_seconds
+
+    def adjust_track_ranges(self, real_track_ranges: List[TimeRange], tracks_expected_durations: List[float], sample_total_duration: float) -> List[TimeRange]:
+
+        assert len(real_track_ranges) == len(tracks_expected_durations)
+        num_tracks = len(real_track_ranges)
+        real_durations = [tr.duration() for tr in real_track_ranges]
+
+        for track_index in range(num_tracks):
+            assert real_durations[track_index] > 0.0
+            assert real_durations[track_index] <= tracks_expected_durations[track_index]
+            real_track_range = real_track_ranges[track_index]
+            assert real_track_range.start >= 0.0
+            assert real_track_range.end <= sample_total_duration
+
+        real_silence_ranges = get_real_silence_ranges(real_track_ranges, sample_total_duration)
+
+        total_expected_silences = sample_total_duration - sum(tracks_expected_durations)
+        avg_expected_silence = total_expected_silences / (num_tracks - 1)
+
+        adjusted_track_ranges = []
+        track_start = 0.0
+        for track_index, expected_duration in enumerate(tracks_expected_durations):
+            adjusted_track_range = TimeRange(track_start, track_start + expected_duration)
+            adjusted_track_ranges.append(adjusted_track_range)
+            track_start = adjusted_track_range.end + avg_expected_silence
+            if self.snap_to_seconds:
+                track_start = float(round(track_start))
+
+        check_track_ranges_validity(adjusted_track_ranges, real_silence_ranges, sample_total_duration)
+
+        assert len(adjusted_track_ranges) == len(real_track_ranges)
+        return adjusted_track_ranges
+
+
+class TrackCenterer(ITrackRangeAdjuster):
+    ''' An adjuster that centers each track in the middle of the real track range '''
+    snap_to_seconds: bool
+
+    def __init__(self, snap_to_seconds: bool = False):
+        super().__init__()
+        self.snap_to_seconds = snap_to_seconds
+
+    def adjust_track_ranges(self, real_track_ranges: List[TimeRange], tracks_expected_durations: List[float], sample_total_duration: float) -> List[TimeRange]:
+        assert len(real_track_ranges) == len(tracks_expected_durations)
+        num_tracks = len(real_track_ranges)
+        real_durations = [tr.duration() for tr in real_track_ranges]
+
+        for track_index in range(num_tracks):
+            assert real_durations[track_index] > 0.0
+            assert real_durations[track_index] <= tracks_expected_durations[track_index]
+            real_track_range = real_track_ranges[track_index]
+            assert real_track_range.start >= 0.0
+            assert real_track_range.end <= sample_total_duration
+
+        adjusted_track_ranges = []
+        for track_index, (real_track_range, expected_duration) in enumerate(zip(real_track_ranges, tracks_expected_durations)):
+            real_center = (real_track_range.start + real_track_range.end) / 2.0
+            adjusted_start = real_center - expected_duration / 2.0
+            if self.snap_to_seconds:
+                adjusted_start = float(round(adjusted_start))
+            assert adjusted_start >= 0.0, f'track {track_index + 1} adjusted start time is negative: {adjusted_start}'
+            adjusted_end = adjusted_start + expected_duration
+            assert adjusted_end <= sample_total_duration, f'track {track_index + 1} adjusted end time exceeds the total sample duration: {adjusted_end} > {sample_total_duration}'
+            adjusted_track_range = TimeRange(adjusted_start, adjusted_end)
+            adjusted_track_ranges.append(adjusted_track_range)
+
+        real_silence_ranges = get_real_silence_ranges(real_track_ranges, sample_total_duration)
+        check_track_ranges_validity(adjusted_track_ranges, real_silence_ranges, sample_total_duration)
+
+        assert len(adjusted_track_ranges) == len(real_track_ranges)
+        return adjusted_track_ranges
+
+
+def get_track_ranges(audio_file_path: Path, tracks_expected_durations: List[float]) -> List[TimeRange]:
+    # get the length of the input mp3 file
+    result = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', str(audio_file_path)], capture_output=True, text=True, check=True)
+    audio_length_seconds = float(result.stdout.strip())
+    logging.info('length of the input audio file: %.2f seconds', audio_length_seconds)
+    avg_silence = (audio_length_seconds - sum(tracks_expected_durations)) / (len(tracks_expected_durations) - 1)
+    logging.info('average silence between tracks: %.2f seconds', avg_silence)
+
+    silences = find_silence_segments(audio_file_path)
+    logging.info('detected %d silences', len(silences))
+    for i, silence in enumerate(silences):
+        logging.info('silence %2d: start=%.2f end=%.2f duration=%.2f', i + 1, silence.start, silence.end, silence.duration())
+
+    assert len(silences) == len(tracks_expected_durations) + 1, f'the number of detected silences is not compatible with the number of tracks ({len(tracks_expected_durations) + 1} silences are expected for {len(tracks_expected_durations)} tracks)'
+
+    real_track_ranges = []
+    for track_index, track_duration in enumerate(tracks_expected_durations):
+        track_time_range = TimeRange(silences[track_index].end, silences[track_index + 1].start)
+        real_track_ranges.append(track_time_range)
+        logging.info('track %2d: start=%.2f s end=%.2f s real duration=%.2f s (official duration: %.2f s)', track_index + 1, track_time_range.start, track_time_range.end, track_time_range.duration(), track_duration)
+
+    # adjuster = UnexplainedSilenceSpreader()
+    adjuster = TrackCenterer(snap_to_seconds=True)
+
+    adjusted_track_ranges = adjuster.adjust_track_ranges(real_track_ranges, tracks_expected_durations, audio_length_seconds)
+    logging.info('after adjustment:')
+    for track_index, (real_track_range, adjusted_track_range, expected_duration) in enumerate(zip(real_track_ranges, adjusted_track_ranges, tracks_expected_durations)):
+        logging.info('track %2d: real start=%.2f s end=%.2f s real duration=%.2f s | adjusted start=%.2f s end=%.2f s adjusted duration=%.2f s (official duration: %.2f s)', track_index + 1, real_track_range.start, real_track_range.end, real_track_range.duration(), adjusted_track_range.start, adjusted_track_range.end, adjusted_track_range.duration(), expected_duration)
+
+    return adjusted_track_ranges
+
+
+def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Path):
+    assert audio_file_path.exists()
+    assert mbz_file_path.exists()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    # raise NotImplementedError()
+
+    # load musicbrainz json file
+    with mbz_file_path.open('r') as f:
+        mbz = json.load(f)
+    # print(mbz)  # DEBUG print
+
+    # extract track list
+    tracks = mbz['media'][0]['tracks']
+    logging.info('number of tracks: %d', len(tracks))
+    track_lengths = [float(track['length']) / 1000.0 for track in tracks]  # in s
+    track_ranges = get_track_ranges(audio_file_path, track_lengths)
+
+    for track_index, (track, track_range) in enumerate(zip(tracks, track_ranges)):
+        track_title = track['title']
+
+        output_file_path = output_dir / f'{track_index + 1:02d} - {track_title}.mp3'
+        logging.info('track %2d: title="%s" length=%.2f start=%.2f end=%.2f output="%s"', track_index + 1, track_title, track_range.duration(), track_range.start, track_range.end, output_file_path.name)
+        subprocess.run(['ffmpeg', '-i', str(audio_file_path), '-ss', str(track_range.start), '-to', str(track_range.end), '-c', 'copy', str(output_file_path)], check=True)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--input-audio', type=Path, required=True, help='the file path of the input audio in mp3 format')
+    parser.add_argument('--mbz-file-path', type=Path, required=True, help='the file path of the audio track description file describing the input audio file (in musicbrainz json file format)')
+    parser.add_argument('--output-dir', type=Path, required=True, help='the root path where the output files are expected to go')
+    parser.epilog = '\
+        eg\
+            ./src/split.py --input-audio ~/private/Music/kill-bill-vol1/all.mp3 --mbz-file-path ./db/musicbrainz/30863582-a315-4b0e-acea-bd95f451276d.json --output-dir ~/private/Music/kill-bill-vol1/tracks'
+    args = parser.parse_args()
+    print(args)
+    split_audio_file(args.input_audio, args.mbz_file_path, args.output_dir)
+
+
+main()
