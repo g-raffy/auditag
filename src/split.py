@@ -326,10 +326,12 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
     playlist_path = output_dir / f'{album_title}.m3u'
     with playlist_path.open('wt', encoding='utf8') as f:
         f.write('#EXTM3U\n')
+        f.write(f'#PLAYLIST:{album_title if album_title is not None else "Unknown"}\n')
+        f.write(f'#EXTNAME:{album_title if album_title is not None else "Unknown"}\n')
+        f.write(f'#EXTALB:{album_title if album_title is not None else "Unknown"}\n')
         for track_index, (track, output_audio_track_path) in enumerate(zip(tracks, output_audio_tracks_paths)):
             f.write(f'#EXTINF:{int(track.duration)},{track.title}\n')
             # f.write(f'#EXTART:{track.composer.name if track.composer is not None else "Unknown"}\n')
-            # f.write(f'#EXTALB:{album_title if album_title is not None else "Unknown"}\n')
             # if track.release_date is not None:
             #     f.write(f'#EXTART:{track.release_date.year}\n')
             # f.write(f'#EXTGENRE:Unknown\n')
