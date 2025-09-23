@@ -196,16 +196,49 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
 
     # extract track list
     tracks = mbz['media'][0]['tracks']
+    album_title = mbz.get('title')
     logging.info('number of tracks: %d', len(tracks))
     track_lengths = [float(track['length']) / 1000.0 for track in tracks]  # in s
     track_ranges = get_track_ranges(audio_file_path, track_lengths)
 
     for track_index, (track, track_range) in enumerate(zip(tracks, track_ranges)):
         track_title = track['title']
-
+        # store the composer id in the id3 tag of the output file
         output_file_path = output_dir / f'{track_index + 1:02d} - {track_title}.mp3'
+        first_release_date = None
+        composer_name = None
+        recording_dict = track.get('recording')
+        if recording_dict is not None:
+            first_release_date = recording_dict.get('first-release-date')
+            artist_credit_dict = recording_dict.get('artist-credit')
+            if artist_credit_dict is not None:
+                if len(artist_credit_dict) > 0:
+                    artist_dict = artist_credit_dict[0].get('artist')
+                    if artist_dict is not None:
+                        composer_name = artist_dict.get('name')
+        assert composer_name is not None, f'cannot find the composer id for track {track_index + 1} ("{track_title}")'
+        print(f'composer id for track {track_index + 1} ("{track_title}"): {composer_name}')
+        track_exporter_cmd = ['ffmpeg']
+        track_exporter_cmd += ['-i', str(audio_file_path)]
+        track_exporter_cmd += ['-ss', str(track_range.start), '-to', str(track_range.end)]
+        # add metadata tags (https://jmesb.com/how_to/create_id3_tags_using_ffmpeg)
+        track_exporter_cmd += ['-metadata', f'title={track_title}']
+        if composer_name is not None:
+            track_exporter_cmd += ['-metadata', f'composer={composer_name}']
+        if first_release_date is not None:
+            track_exporter_cmd += ['-metadata', f'date={first_release_date}']
+        if album_title is not None:
+            track_exporter_cmd += ['-metadata', f'album={album_title}']
+        track_exporter_cmd += ['-c', 'copy', str(output_file_path)]
+
+        # sanitize the track title to be used as a file name
+        track_title = track_title.replace('/', '_').replace('\\', '_').replace(':', '_').replace('*', '_').replace('?', '_').replace('"', '_').replace('<', '_').replace('>', '_').replace('|', '_')
+        # extract the track using ffmpeg
+        if output_file_path.exists():
+            logging.info('%s already exists, overwriting it', output_file_path)
+            output_file_path.unlink()
         logging.info('track %2d: title="%s" length=%.2f start=%.2f end=%.2f output="%s"', track_index + 1, track_title, track_range.duration(), track_range.start, track_range.end, output_file_path.name)
-        subprocess.run(['ffmpeg', '-i', str(audio_file_path), '-ss', str(track_range.start), '-to', str(track_range.end), '-c', 'copy', str(output_file_path)], check=True)
+        subprocess.run(track_exporter_cmd, check=True, capture_output=True)
 
 
 def main():
@@ -216,7 +249,7 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True, help='the root path where the output files are expected to go')
     parser.epilog = '\
         eg\
-            ./src/split.py --input-audio ~/private/Music/kill-bill-vol1/all.mp3 --mbz-file-path ./db/musicbrainz/30863582-a315-4b0e-acea-bd95f451276d.json --output-dir ~/private/Music/kill-bill-vol1/tracks'
+            ./src/split.py --input-audio ~/private/Music/kill-bill-vol1/all.mp3 --mbz-file-path ./db/musicbrainz/release/30863582-a315-4b0e-acea-bd95f451276d.json --output-dir ~/private/Music/kill-bill-vol1/tracks'
     args = parser.parse_args()
     print(args)
     split_audio_file(args.input_audio, args.mbz_file_path, args.output_dir)
