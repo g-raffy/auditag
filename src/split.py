@@ -227,7 +227,7 @@ class MbzTrack():
         release_date = None
         recording_dict = self.json_dict.get('recording')
         if recording_dict is not None:
-            release_date = datetime(year=recording_dict.get('first-release-date'))
+            release_date = datetime(year=int(recording_dict.get('first-release-date')), month=1, day=1)
         return release_date
 
 
@@ -250,10 +250,12 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
     track_lengths = [track.duration for track in tracks]  # in s
     track_ranges = get_track_ranges(audio_file_path, track_lengths)
 
+    output_audio_tracks_paths = []
     for track_index, (track, track_range) in enumerate(zip(tracks, track_ranges)):
         track_title = track.title
         # store the composer id in the id3 tag of the output file
         output_file_path = output_dir / f'{track_index + 1:02d} - {track_title}.mp3'
+        output_audio_tracks_paths.append(output_file_path)
         composer = track.composer
         assert composer is not None, f'cannot find the composer id for track {track_index + 1} ("{track_title}")'
         print(f'composer id for track {track_index + 1} ("{track_title}"): {composer.name}')
@@ -279,6 +281,94 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
             output_file_path.unlink()
         logging.info('track %2d: title="%s" length=%.2f start=%.2f end=%.2f output="%s"', track_index + 1, track_title, track_range.duration(), track_range.start, track_range.end, output_file_path.name)
         subprocess.run(track_exporter_cmd, check=True, capture_output=True)
+
+    playlist_path = output_dir / f'{album_title}.m3u'
+    with playlist_path.open('wt', encoding='utf8') as f:
+        f.write('#EXTM3U\n')
+        for track_index, (track, output_audio_track_path) in enumerate(zip(tracks, output_audio_tracks_paths)):
+            f.write(f'#EXTINF:{int(track.duration)},{track.title}\n')
+            # f.write(f'#EXTART:{track.composer.name if track.composer is not None else "Unknown"}\n')
+            # f.write(f'#EXTALB:{album_title if album_title is not None else "Unknown"}\n')
+            # if track.release_date is not None:
+            #     f.write(f'#EXTART:{track.release_date.year}\n')
+            # f.write(f'#EXTGENRE:Unknown\n')
+            # f.write(f'#EXTURL:Unknown\n')
+            # f.write(f'#EXTCOMMENT:Split using auditag\n')
+            # f.write(f'#EXTCODEC:mp3\n')
+            # f.write(f'#EXTBITRATE:Unknown\n')
+            # f.write(f'#EXTSAMPLERATE:Unknown\n')
+            # f.write(f'#EXTCHANNELS:Unknown\n')
+            # f.write(f'#EXTENCODER:Unknown\n')
+            # f.write(f'#EXTDATE:{datetime.now().strftime('%Y-%m-%d')}\n')
+            # f.write(f'#EXTVERSION:1\n')
+            # f.write(f'#EXTPLAYLIST:1\n')
+            # f.write(f'#EXTALBUMART:Unknown\n')
+            # f.write(f'#EXTCOVER:Unknown\n')
+            # f.write(f'#EXTLYRICS:Unknown\n')
+            # f.write(f'#EXTRATING:Unknown\n')
+            # f.write(f'#EXTREPLAYGAIN_TRACK_GAIN:Unknown\n')
+            # f.write(f'#EXTREPLAYGAIN_ALBUM_GAIN:Unknown\n')
+            # f.write(f'#EXTREPLAYGAIN_TRACK_PEAK:Unknown\n')
+            # f.write(f'#EXTREPLAYGAIN_ALBUM_PEAK:Unknown\n')
+            # f.write(f'#EXTMCDI:Unknown\n')
+            # f.write(f'#EXTPUBLISHER:Unknown\n')
+            # f.write(f'#EXTISRC:Unknown\n')
+            # f.write(f'#EXTCATALOG:Unknown\n')
+            # f.write(f'#EXTLABEL:Unknown\n')
+            # f.write(f'#EXTORIGINALYEAR:Unknown\n')
+            # f.write(f'#EXTORIGINALARTIST:Unknown\n')
+            # f.write(f'#EXTMIXARTIST:Unknown\n')
+            # f.write(f'#EXTMIXTITLE:Unknown\n')
+            # f.write(f'#EXTMIXALBUM:Unknown\n')
+            # f.write(f'#EXTMIXGENRE:Unknown\n')
+            # f.write(f'#EXTMIXCOMMENT:Unknown\n')
+            # f.write(f'#EXTMIXCOVER:Unknown\n')
+            # f.write(f'#EXTMIXLYRICS:Unknown\n')
+            # f.write(f'#EXTMIXRATING:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_TRACK_GAIN:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_ALBUM_GAIN:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_TRACK_PEAK:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_ALBUM_PEAK:Unknown\n')
+            # f.write(f'#EXTMIXMCDI:Unknown\n')
+            # f.write(f'#EXTMIXPUBLISHER:Unknown\n')
+            # f.write(f'#EXTMIXISRC:Unknown\n')
+            # f.write(f'#EXTMIXCATALOG:Unknown\n')
+            # f.write(f'#EXTMIXLABEL:Unknown\n')
+            # f.write(f'#EXTMIXORIGINALYEAR:Unknown\n')
+            # f.write(f'#EXTMIXORIGINALARTIST:Unknown\n')
+            # f.write(f'#EXTMIXDISCNUMBER:1\n')
+            # f.write(f'#EXTMIXTRACKNUMBER:{track_index + 1}\n')
+            # f.write(f'#EXTMIXTOTALTRACKS:{len(tracks)}\n')
+            # f.write(f'#EXTMIXDISCCOUNT:1\n')
+            # f.write(f'#EXTMIXTOTALDISCS:1\n')
+            # f.write(f'#EXTMIXTOTALTRACKS:{len(tracks)}\n')
+            # f.write(f'#EXTMIXTOTALTIME:{int(track.duration)}\n')
+            # f.write(f'#EXTMIXBITRATE:Unknown\n')
+            # f.write(f'#EXTMIXSAMPLERATE:Unknown\n')
+            # f.write(f'#EXTMIXCHANNELS:Unknown\n')
+            # f.write(f'#EXTMIXENCODER:Unknown\n')
+            # f.write(f'#EXTMIXDATE:{datetime.now().strftime('%Y-%m-%d')}\n')
+            # f.write(f'#EXTMIXVERSION:1\n')
+            # f.write(f'#EXTMIXPLAYLIST:1\n')
+            # f.write(f'#EXTMIXALBUMART:Unknown\n')
+            # f.write(f'#EXTMIXCOVER:Unknown\n')
+            # f.write(f'#EXTMIXLYRICS:Unknown\n')
+            # f.write(f'#EXTMIXRATING:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_TRACK_GAIN:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_ALBUM_GAIN:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_TRACK_PEAK:Unknown\n')
+            # f.write(f'#EXTMIXREPLAYGAIN_ALBUM_PEAK:Unknown\n')
+            # f.write(f'#EXTMIXMCDI:Unknown\n')
+            # f.write(f'#EXTMIXPUBLISHER:Unknown\n')
+            # f.write(f'#EXTMIXISRC:Unknown\n')
+            # f.write(f'#EXTMIXCATALOG:Unknown\n')
+            # f.write(f'#EXTMIXLABEL:Unknown\n')
+            # f.write(f'#EXTMIXORIGINALYEAR:Unknown\n')
+            # f.write(f'#EXTMIXORIGINALARTIST:Unknown\n')
+            # f.write(f'{output_audio_track_path.name}\n')
+            f.write(f'{output_audio_track_path.relative_to(output_dir)}\n')
+    logging.info('playlist file written to %s', f)
+
 
 def main():
     logging.basicConfig(level=logging.INFO)
