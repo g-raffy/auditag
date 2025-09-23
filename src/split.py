@@ -279,8 +279,6 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
             output_file_path.unlink()
         logging.info('track %2d: title="%s" length=%.2f start=%.2f end=%.2f output="%s"', track_index + 1, track_title, track_range.duration(), track_range.start, track_range.end, output_file_path.name)
         subprocess.run(track_exporter_cmd, check=True, capture_output=True)
-        assert False
-
 
 def main():
     logging.basicConfig(level=logging.INFO)
