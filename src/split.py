@@ -244,6 +244,32 @@ class MbzTrack():
         return release_date
 
 
+def sanitize_filename(name: str) -> str:
+    return name.replace('/', '_').replace('\\', '_').replace(':', '_').replace('*', '_').replace('?', '_').replace('"', '_').replace('<', '_').replace('>', '_').replace('|', '_')
+
+
+class IAudioFileNamer(abc.ABC):
+
+    @abc.abstractmethod
+    def get_audio_file_name(self, track: MbzTrack, track_index: int, total_tracks: int, collection_name: str) -> str:
+        pass
+
+
+class ByCollectionNamer(IAudioFileNamer):
+
+    def get_audio_file_name(self, track: MbzTrack, track_index: int, total_tracks: int, collection_name: str) -> str:
+        track_title = sanitize_filename(track.title)
+        return f'{collection_name}/{track_index + 1:02d} - {track_title}'
+
+
+class ByPerformerNamer(IAudioFileNamer):
+
+    def get_audio_file_name(self, track: MbzTrack, track_index: int, total_tracks: int, collection_name: str) -> str:
+        track_title = sanitize_filename(track.title)
+        main_performer_name = track.artists[0].name if len(track.artists) > 0 else 'Unknown Artist'
+        return f'{main_performer_name}/{track_title}'
+
+
 def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Path):
     assert audio_file_path.exists()
     assert mbz_file_path.exists()
@@ -254,6 +280,9 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
     with mbz_file_path.open('r') as f:
         mbz = json.load(f)
     # print(mbz)  # DEBUG print
+
+    # audio_file_namer = ByCollectionNamer()
+    audio_file_namer = ByPerformerNamer()
 
     # extract track list
     track_dicts = mbz['media'][0]['tracks']
@@ -266,8 +295,9 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
     output_audio_tracks_paths = []
     for track_index, (track, track_range) in enumerate(zip(tracks, track_ranges)):
         track_title = track.title
-        # store the composer id in the id3 tag of the output file
-        output_file_path = output_dir / f'{track_index + 1:02d} - {track_title}.mp3'
+        output_file_path = audio_file_namer.get_audio_file_name(track, track_index, len(tracks), album_title if album_title is not None else 'Unknown Album')
+        output_file_path = output_dir / f'{output_file_path}.mp3'
+        output_file_path.parent.mkdir(parents=True, exist_ok=True)
         output_audio_tracks_paths.append(output_file_path)
         composer = track.composer
         track_exporter_cmd = ['ffmpeg']
@@ -286,8 +316,6 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
             track_exporter_cmd += ['-metadata', f'album={album_title}']
         track_exporter_cmd += ['-c', 'copy', str(output_file_path)]
 
-        # sanitize the track title to be used as a file name
-        track_title = track_title.replace('/', '_').replace('\\', '_').replace(':', '_').replace('*', '_').replace('?', '_').replace('"', '_').replace('<', '_').replace('>', '_').replace('|', '_')
         # extract the track using ffmpeg
         if output_file_path.exists():
             logging.info('%s already exists, overwriting it', output_file_path)
