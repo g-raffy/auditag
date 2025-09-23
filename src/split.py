@@ -194,6 +194,10 @@ class Author():
     def name(self) -> str:
         return self.json_dict.get('name')
 
+    @property
+    def is_composer(self) -> str:
+        return self.json_dict.get('disambiguation', '').lower().find('composer') != -1 or self.json_dict.get('disambiguation', '').lower().find('arranger') != -1 or self.json_dict.get('type', '').lower() == 'composer'
+
 
 class MbzTrack():
     json_dict: dict  # the original json dict from musicbrainz
@@ -210,16 +214,25 @@ class MbzTrack():
         return self.json_dict.get('title')
 
     @property
-    def composer(self) -> Optional[Author]:
-        composer = None
+    def artists(self) -> List[Author]:
+        artists = []
         recording_dict = self.json_dict.get('recording')
         if recording_dict is not None:
             artist_credit_dict = recording_dict.get('artist-credit')
             if artist_credit_dict is not None:
-                if len(artist_credit_dict) > 0:
-                    artist_dict = artist_credit_dict[0].get('artist')
+                for artist_credit in artist_credit_dict:
+                    artist_dict = artist_credit.get('artist')
                     if artist_dict is not None:
-                        composer = Author(artist_dict)
+                        artists.append(Author(artist_dict))
+        return artists
+
+    @property
+    def composer(self) -> Optional[Author]:
+        composer = None
+        for artist in self.artists:
+            if artist.is_composer:
+                composer = artist
+                break
         return composer
 
     @property
@@ -257,8 +270,6 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
         output_file_path = output_dir / f'{track_index + 1:02d} - {track_title}.mp3'
         output_audio_tracks_paths.append(output_file_path)
         composer = track.composer
-        assert composer is not None, f'cannot find the composer id for track {track_index + 1} ("{track_title}")'
-        print(f'composer id for track {track_index + 1} ("{track_title}"): {composer.name}')
         track_exporter_cmd = ['ffmpeg']
         track_exporter_cmd += ['-i', str(audio_file_path)]
         track_exporter_cmd += ['-ss', str(track_range.start), '-to', str(track_range.end)]
@@ -266,6 +277,8 @@ def split_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Pat
         track_exporter_cmd += ['-metadata', f'title={track_title}']
         if composer is not None:
             track_exporter_cmd += ['-metadata', f'composer={composer.name}']
+        for artist in track.artists:
+            track_exporter_cmd += ['-metadata', f'artist={artist.name}']
         release_date = track.release_date
         if release_date is not None:
             track_exporter_cmd += ['-metadata', f'date={release_date.year}']
