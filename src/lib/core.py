@@ -321,18 +321,26 @@ def split_audio_file(audio_file_path: Path, output_dir: Path):
 
     track_ranges = get_track_ranges(audio_file_path)
 
+    input_file_extension = audio_file_path.suffix.lstrip(".").lower()
+    output_file_extension = input_file_extension
+    if input_file_extension in ['m4a']:
+        logging.warning('forcing the output file type to be "mp4" instead of "%s" as a workaround for https://www.reddit.com/r/ffmpeg/comments/86xy0r/comment/dwa968f/', output_file_extension)
+        output_file_extension = 'mp4'
+
     output_audio_tracks_paths = []
     for track_index, track_range in enumerate(track_ranges):
-        output_file_path = output_dir / f'track-{track_index + 1:02d}.{audio_file_path.suffix.lstrip(".").lower()}'
+        output_file_path = output_dir / f'track-{track_index + 1:02d}.{output_file_extension}'
         output_file_path.parent.mkdir(parents=True, exist_ok=True)
         output_audio_tracks_paths.append(output_file_path)
+        # extract the track using ffmpeg
         track_exporter_cmd = ['ffmpeg']
         track_exporter_cmd += ['-i', str(audio_file_path)]
         track_exporter_cmd += ['-ss', str(track_range.start), '-to', str(track_range.end)]
-        # add metadata tags (https://jmesb.com/how_to/create_id3_tags_using_ffmpeg)
-        track_exporter_cmd += ['-c', 'copy', str(output_file_path)]
-
-        # extract the track using ffmpeg
+        track_exporter_cmd += ['-reset_timestamps', '1']
+        if input_file_extension in ['m4a']:
+            logging.info('adding -strict -2 ffmpeg option as a workaround for https://www.reddit.com/r/ffmpeg/comments/86xy0r/comment/dwa968f/')
+            track_exporter_cmd += ['-strict', '-2']
+        track_exporter_cmd += ['-c', 'copy', str(output_file_path)]  # https://stackoverflow.com/questions/62939463/splitting-m4a-into-multiple-files-with-ffmpeg
         if output_file_path.exists():
             logging.info('%s already exists, overwriting it', output_file_path)
             output_file_path.unlink()
