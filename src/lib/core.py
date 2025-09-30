@@ -21,10 +21,11 @@ class TimeRange:
         return f'TimeRange({self.start}, {self.end})'
 
 
-def find_silence_segments(audio_file_path: Path):
+def find_silence_segments(audio_file_path: Path, audio_length_seconds: float, min_silence_duration: float) -> List[TimeRange]:
+    # min_silence_duration : in seconds
     silences = []
     # find the silence positions in the input mp3 file
-    result = subprocess.run(['ffmpeg', '-i', str(audio_file_path), '-af', 'silencedetect=n=-50dB:d=0.5', '-f', 'null', '-'], capture_output=True, text=True, check=True)
+    result = subprocess.run(['ffmpeg', '-i', str(audio_file_path), '-af', f'silencedetect=n=-50dB:d={min_silence_duration}', '-f', 'null', '-'], capture_output=True, text=True, check=True)
     silence_starts = []
     silence_ends = []
     for line in result.stderr.splitlines():
@@ -151,7 +152,7 @@ class TrackCenterer(ITrackRangeAdjuster):
         return adjusted_track_ranges
 
 
-def get_track_ranges(audio_file_path: Path) -> List[TimeRange]:
+def get_track_ranges(audio_file_path: Path, min_silence_duration: float) -> List[TimeRange]:
     wanted_silence_duration = 1.0  # in seconds
 
     # get the length of the input mp3 file
@@ -159,7 +160,7 @@ def get_track_ranges(audio_file_path: Path) -> List[TimeRange]:
     audio_length_seconds = float(result.stdout.strip())
     logging.info('length of the input audio file: %.2f seconds', audio_length_seconds)
 
-    silences = find_silence_segments(audio_file_path)
+    silences = find_silence_segments(audio_file_path, audio_length_seconds, min_silence_duration)
     logging.info('detected %d silences', len(silences))
     for i, silence in enumerate(silences):
         logging.info('silence %2d: start=%.2f end=%.2f duration=%.2f', i + 1, silence.start, silence.end, silence.duration())
@@ -185,7 +186,7 @@ def get_track_ranges(audio_file_path: Path) -> List[TimeRange]:
     return track_ranges
 
 
-def get_adjusted_track_ranges(audio_file_path: Path, tracks_expected_durations: List[float]) -> List[TimeRange]:
+def get_adjusted_track_ranges(audio_file_path: Path, tracks_expected_durations: List[float], min_silence_duration: float) -> List[TimeRange]:
     # get the length of the input mp3 file
     result = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', str(audio_file_path)], capture_output=True, text=True, check=True)
     audio_length_seconds = float(result.stdout.strip())
@@ -193,7 +194,7 @@ def get_adjusted_track_ranges(audio_file_path: Path, tracks_expected_durations: 
     avg_silence = (audio_length_seconds - sum(tracks_expected_durations)) / (len(tracks_expected_durations) - 1)
     logging.info('average silence between tracks: %.2f seconds', avg_silence)
 
-    silences = find_silence_segments(audio_file_path)
+    silences = find_silence_segments(audio_file_path, audio_length_seconds, min_silence_duration)
     logging.info('detected %d silences', len(silences))
     for i, silence in enumerate(silences):
         logging.info('silence %2d: start=%.2f end=%.2f duration=%.2f', i + 1, silence.start, silence.end, silence.duration())
@@ -314,12 +315,12 @@ class ByPerformerNamer(IAudioFileNamer):
         return f'{main_performer_name}/{track_title}'
 
 
-def split_audio_file(audio_file_path: Path, output_dir: Path):
+def split_audio_file(audio_file_path: Path, output_dir: Path, min_silence_duration: float):
     assert audio_file_path.exists()
     output_dir.mkdir(parents=True, exist_ok=True)
     # raise NotImplementedError()
 
-    track_ranges = get_track_ranges(audio_file_path)
+    track_ranges = get_track_ranges(audio_file_path, min_silence_duration)
 
     input_file_extension = audio_file_path.suffix.lstrip(".").lower()
     output_file_extension = input_file_extension
@@ -351,7 +352,7 @@ def split_audio_file(audio_file_path: Path, output_dir: Path):
             raise RuntimeError('ffmpeg failed')
 
 
-def split_and_tag_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Path):
+def split_and_tag_audio_file(audio_file_path: Path, mbz_file_path: Path, output_dir: Path, min_silence_duration: float):
     assert audio_file_path.exists()
     assert mbz_file_path.exists()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -371,7 +372,7 @@ def split_and_tag_audio_file(audio_file_path: Path, mbz_file_path: Path, output_
     album_title = mbz.get('title')
     logging.info('number of tracks: %d', len(tracks))
     track_lengths = [track.duration for track in tracks]  # in s
-    track_ranges = get_adjusted_track_ranges(audio_file_path, track_lengths)
+    track_ranges = get_adjusted_track_ranges(audio_file_path, track_lengths, min_silence_duration)
 
     output_audio_tracks_paths = []
     for track_index, (track, track_range) in enumerate(zip(tracks, track_ranges)):
