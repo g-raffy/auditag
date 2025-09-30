@@ -35,7 +35,22 @@ def find_silence_segments(audio_file_path: Path, audio_length_seconds: float, mi
             silence_ends.append(float(line.split('silence_end: ')[1].split(' | ')[0]))
     assert len(silence_starts) == len(silence_ends)
 
+    epsilon = 0.01  # in seconds
+    forced_silence_duration = 0.1  # in seconds
     silences = [TimeRange(start, end) for start, end in zip(silence_starts, silence_ends)]
+    if len(silences) > 0:
+        # check if there is silence at the start of the file
+        if silences[0].start > epsilon:
+            logging.warning('adding a forced silence at the start of the file because the first silence starts at %f s instead of 0.0 s', silences[0].start)
+            # add a tiny forced silence at the start of the file, hoping that it is silent
+            silences.insert(0, TimeRange(0.0, forced_silence_duration))
+
+        # check if there is silence at the end of the file
+        if silences[-1].end < audio_length_seconds - epsilon:
+            logging.warning('adding a forced silence at the end of the file because the last silence ends at %f s instead of %s s', silences[-1].end, audio_length_seconds)
+            # add a tiny forced silence at the start of the file, hoping that it is silent
+            silences.append(TimeRange(audio_length_seconds - forced_silence_duration, audio_length_seconds))
+
     return silences
 
 
